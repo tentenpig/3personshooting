@@ -4,10 +4,14 @@ export class LocalInput {
     this.mouse = { x: innerWidth / 2 + 100, y: innerHeight / 2 };
     this.fire = false;
     this.keys = new Set();
-    this.seq = { dash: 0, vault: 0, reload: 0 };
+    this.seq = { dash: 0, vault: 0, reload: 0, left: 0, right: 0, q: 0 };
     this.headKeyAngle = null;
     const onMove = (e) => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; };
-    const onDown = (e) => { if (e.button === 0) this.fire = true; onMove(e); };
+    const onDown = (e) => {
+      if (e.button === 0) { this.fire = true; this.seq.left++; }
+      if (e.button === 2) this.seq.right++;
+      onMove(e);
+    };
     const onUp = (e) => { if (e.button === 0) this.fire = false; };
     const onKeyDown = (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
@@ -17,6 +21,7 @@ export class LocalInput {
         if (k === 'ShiftLeft' || k === 'ShiftRight') this.seq.dash++;
         if (k === 'Space') this.seq.vault++;
         if (k === 'KeyR') this.seq.reload++;
+        if (k === 'KeyQ') this.seq.q++;
       }
       this.keys.add(k);
     };
@@ -46,7 +51,8 @@ export class LocalInput {
     const out = {};
     const mouseAngle = Math.atan2(this.mouse.y - playerScreen.y, this.mouse.x - playerScreen.x);
     const r2 = (a) => Math.round(a * 1000) / 1000;
-    if (roles.has('head')) out.head = { a: r2(mouseAngle) };
+    // 머리 스킬: 우클릭 / Q (손을 같이 맡지 않았다면 좌클릭도)
+    if (roles.has('head')) out.head = { a: r2(mouseAngle), s: this.seq.right + this.seq.q + (roles.has('hand') ? 0 : this.seq.left) };
     if (roles.has('hand')) out.hand = { a: r2(mouseAngle), f: this.fire ? 1 : 0, r: this.seq.reload };
     if (roles.has('legs')) {
       const K = this.keys;

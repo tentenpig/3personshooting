@@ -59,6 +59,12 @@ export function playSfx(type, a) {
     case 'dash': noise(0.18, 1200, 0.2, 'bandpass'); break;
     case 'vault': tone(300, 0.2, 0.15, 'triangle', 600); noise(0.15, 800, 0.15); break;
     case 'wave': tone(440, 0.2, 0.2, 'triangle'); tone(660, 0.3, 0.2, 'triangle', null, 0.18); break;
+    case 'shotgun': noise(0.25, 1400, 0.7); tone(120, 0.15, 0.3, 'square', 40); break;
+    case 'explode': noise(0.6, 500, 0.9); tone(90, 0.5, 0.5, 'sawtooth', 30); break;
+    case 'laser': tone(1800, 0.35, 0.25, 'sawtooth', 300); tone(900, 0.35, 0.2, 'square', 200); break;
+    case 'spin': noise(0.3, 700, 0.35, 'bandpass'); tone(200, 0.3, 0.2, 'triangle', 500); break;
+    case 'roll': noise(0.2, 600, 0.2, 'bandpass'); break;
+    case 'item': tone(660, 0.08, 0.2, 'square'); tone(990, 0.08, 0.2, 'square', null, 0.08); tone(1320, 0.15, 0.2, 'square', null, 0.16); break;
     case 'dead': tone(300, 1.0, 0.4, 'sawtooth', 40); break;
     default: break;
   }

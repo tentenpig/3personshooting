@@ -1,4 +1,6 @@
-import { TILE, T_WALL, T_CRATE, tileAt } from './sim.js';
+import { TILE, T_WALL, T_CRATE, tileAt, itemInfo, ITEM_KIND_OFFSET } from './sim.js';
+
+const ROLE_COLORS = { head: '#ffd84a', hand: '#ff6a5a', legs: '#5ad1ff' };
 
 export const VIEW_FOV = (100 * Math.PI) / 180;
 export const VIEW_RANGE = 560;
@@ -36,6 +38,7 @@ export class Renderer {
     this.map = map;
     this.A = assets;
     this.particles = [];
+    this.effects = [];
     this.shake = 0;
     this.hurtFlash = 0;
     this.muzzle = 0;
@@ -108,7 +111,7 @@ export class Renderer {
   }
 
   onFx(f) {
-    const [, type, x, y, a] = f;
+    const [, type, x, y, a, extra] = f;
     const P = this.particles;
     const burst = (n, color, speed, life, size) => {
       for (let i = 0; i < n; i++) {
@@ -118,6 +121,30 @@ export class Renderer {
     };
     switch (type) {
       case 'shot': this.muzzle = 0.06; this.shake = Math.max(this.shake, 2.5); break;
+      case 'shotgun': this.muzzle = 0.1; this.shake = Math.max(this.shake, 7); break;
+      case 'explode':
+        this.effects.push({ type: 'explode', x, y, r: extra || 120, t: 0, max: 0.55 });
+        burst(34, '#ffb347', 320, 0.6, 5);
+        burst(14, '#555', 140, 0.9, 7);
+        this.shake = Math.max(this.shake, 14);
+        this.addScorch(x, y, (extra || 120) * 0.6);
+        break;
+      case 'laser':
+        this.effects.push({ type: 'laser', x, y, a: a / 100, len: extra, t: 0, max: 0.4 });
+        this.shake = Math.max(this.shake, 6);
+        break;
+      case 'spin':
+        this.effects.push({ type: 'ring', x, y, r: 110, t: 0, max: 0.35, color: '90,209,255' });
+        burst(18, 'rgba(180,230,255,0.9)', 260, 0.35, 4);
+        this.shake = Math.max(this.shake, 6);
+        break;
+      case 'roll': burst(8, 'rgba(220,200,160,0.8)', 70, 0.35, 4); break;
+      case 'item': {
+        const info = itemInfo(extra);
+        burst(20, ROLE_COLORS[info.role], 180, 0.6, 4);
+        this.effects.push({ type: 'ring', x, y, r: 60, t: 0, max: 0.4, color: info.role === 'head' ? '255,216,74' : info.role === 'hand' ? '255,106,90' : '90,209,255' });
+        break;
+      }
       case 'spark': burst(5, '#ffd27a', 160, 0.2, 2); break;
       case 'hit': burst(7, '#b3121b', 140, 0.35, 3); break;
       case 'kill': burst(16, '#8a0d14', 200, 0.5, 4); this.addDecal(x, y, a === 200 ? 26 : 16); break;
@@ -127,6 +154,69 @@ export class Renderer {
       case 'dead': burst(30, '#8a0d14', 260, 1, 5); this.shake = 14; break;
       default: break;
     }
+  }
+
+  addScorch(x, y, r) {
+    const g = this.worldCanvas.getContext('2d');
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(20,15,10,0.55)');
+    gr.addColorStop(1, 'rgba(20,15,10,0)');
+    g.fillStyle = gr;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  }
+
+  drawEffects(g, dt) {
+    const out = [];
+    for (const e of this.effects) {
+      e.t += dt;
+      if (e.t >= e.max) continue;
+      const k = e.t / e.max;
+      if (e.type === 'explode') {
+        const r = e.r * (0.3 + 0.7 * Math.sqrt(k));
+        const gr = g.createRadialGradient(e.x, e.y, 0, e.x, e.y, r);
+        gr.addColorStop(0, `rgba(255,250,200,${0.9 * (1 - k)})`);
+        gr.addColorStop(0.4, `rgba(255,160,40,${0.8 * (1 - k)})`);
+        gr.addColorStop(1, 'rgba(200,40,0,0)');
+        g.fillStyle = gr;
+        g.beginPath(); g.arc(e.x, e.y, r, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = `rgba(255,220,150,${1 - k})`;
+        g.lineWidth = 4 * (1 - k) + 1;
+        g.beginPath(); g.arc(e.x, e.y, e.r * k * 1.1, 0, Math.PI * 2); g.stroke();
+      } else if (e.type === 'laser') {
+        const x2 = e.x + Math.cos(e.a) * e.len, y2 = e.y + Math.sin(e.a) * e.len;
+        g.lineCap = 'round';
+        g.strokeStyle = `rgba(120,220,255,${0.5 * (1 - k)})`;
+        g.lineWidth = 26 * (1 - k * 0.6);
+        g.beginPath(); g.moveTo(e.x, e.y); g.lineTo(x2, y2); g.stroke();
+        g.strokeStyle = `rgba(240,255,255,${1 - k})`;
+        g.lineWidth = 7 * (1 - k * 0.6);
+        g.beginPath(); g.moveTo(e.x, e.y); g.lineTo(x2, y2); g.stroke();
+      } else if (e.type === 'ring') {
+        g.strokeStyle = `rgba(${e.color},${1 - k})`;
+        g.lineWidth = 6 * (1 - k) + 1;
+        g.beginPath(); g.arc(e.x, e.y, e.r * (0.4 + 0.6 * k), 0, Math.PI * 2); g.stroke();
+      }
+      out.push(e);
+    }
+    this.effects = out;
+  }
+
+  // 머리 스킬 조준 미리보기 (머리 담당에게만)
+  drawSkillPreview(g, p, aimA, skill, time) {
+    const ca = Math.cos(aimA), sa = Math.sin(aimA);
+    g.save();
+    g.setLineDash([8, 8]);
+    g.lineDashOffset = -time * 30;
+    if (skill === 'laser') {
+      g.strokeStyle = 'rgba(140,230,255,0.35)';
+      g.lineWidth = 2;
+      g.beginPath(); g.moveTo(p.x + ca * 30, p.y + sa * 30); g.lineTo(p.x + ca * 700, p.y + sa * 700); g.stroke();
+    } else {
+      g.strokeStyle = 'rgba(255,190,80,0.45)';
+      g.lineWidth = 2;
+      g.beginPath(); g.arc(p.x + ca * 280, p.y + sa * 280, 125, 0, Math.PI * 2); g.stroke();
+    }
+    g.restore();
   }
 
   worldToScreen(x, y) {
@@ -205,7 +295,7 @@ export class Renderer {
     vg.drawImage(this.terrain, 0, 0);
     vg.save();
     vg.translate(ox, oy);
-    this.drawPickups(vg, view.pickups, opts.time);
+    this.drawPickups(vg, view.pickups, opts.time, opts.showItems);
     this.drawMonsters(vg, view.monsters);
     this.drawParticles(vg, dt);
     vg.restore();
@@ -226,7 +316,9 @@ export class Renderer {
     ctx.save();
     ctx.translate(ox, oy);
     this.drawBullets(ctx, view.bullets);
+    if (opts.showItems && p.headCD <= 0) this.drawSkillPreview(ctx, p, aimA, p.headSkill, opts.time);
     this.drawPlayer(ctx, p, headA, aimA, opts);
+    this.drawEffects(ctx, dt);
     ctx.restore();
 
     // 6) 피격 화면 효과
@@ -244,8 +336,34 @@ export class Renderer {
     }
   }
 
-  drawPickups(g, pickups, time) {
+  drawPickups(g, pickups, time, showItems) {
     for (const k of pickups) {
+      if (k.kind >= ITEM_KIND_OFFSET) {
+        // 장비 아이템: 머리 담당만 볼 수 있음
+        if (!showItems) continue;
+        const info = itemInfo(k.kind - ITEM_KIND_OFFSET);
+        const bob = Math.sin(time * 3 + k.id) * 3;
+        const col = ROLE_COLORS[info.role];
+        g.save();
+        g.translate(k.x, k.y + bob);
+        g.shadowColor = col;
+        g.shadowBlur = 18;
+        g.fillStyle = 'rgba(10,12,20,0.85)';
+        g.beginPath(); g.arc(0, 0, 17, 0, Math.PI * 2); g.fill();
+        g.shadowBlur = 0;
+        g.strokeStyle = col;
+        g.lineWidth = 3;
+        g.beginPath(); g.arc(0, 0, 17 + Math.sin(time * 6) * 2, 0, Math.PI * 2); g.stroke();
+        g.font = '18px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(info.icon, 0, 1);
+        g.font = 'bold 11px sans-serif';
+        g.fillStyle = col;
+        g.fillText(info.name, 0, 30);
+        g.restore();
+        continue;
+      }
       const bob = Math.sin(time * 4 + k.id) * 3;
       g.save();
       g.translate(k.x, k.y + bob);
@@ -343,7 +461,10 @@ export class Renderer {
     // 몸통 (총을 든 방향 = 손 담당의 조준 방향)
     g.save();
     g.translate(p.x, p.y);
-    g.rotate(aimA);
+    let bodyA = aimA;
+    if (p.dash === 2) bodyA += opts.time * 25; // 구르기
+    if (p.spin > 0) bodyA += (1 - p.spin / 0.4) * Math.PI * 2; // 회전 공격
+    g.rotate(bodyA);
     g.scale(sc, sc);
     if (p.inv && !p.dash && !p.vault && Math.floor(opts.time * 20) % 2) g.globalAlpha = 0.5;
     if (p.dash) g.filter = 'brightness(1.6)';

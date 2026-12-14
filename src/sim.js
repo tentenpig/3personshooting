@@ -47,7 +47,6 @@ export function parseMap() {
       tiles[y * w + x] = t;
     }
   }
-  // 스폰 지점이 벽 가장자리에 있으면 바닥으로 취급
   return { w, h, tiles, spawns, start };
 }
 
@@ -60,13 +59,44 @@ export function tileAtPx(map, x, y) {
 }
 
 const PLAYER_R = 18;
-const MAG = 12;
 const MONSTER_TYPES = {
   // 0: 좀비, 1: 러너, 2: 브루트
   0: { r: 18, speed: 75, hp: 3, dmg: 10, score: 10 },
   1: { r: 15, speed: 150, hp: 1, dmg: 6, score: 15 },
   2: { r: 26, speed: 52, hp: 14, dmg: 25, score: 50 },
 };
+
+// ── 장비 정의 ──
+// 손: 무기
+export const WEAPONS = {
+  pistol: { name: '권총', icon: '🔫', mag: 12, cd: 0.16, spread: 0.05, pellets: 1, speed: 950, life: 0.8, reload: 1.2 },
+  rifle: { name: '연사 소총', icon: '🔫', mag: 30, cd: 0.085, spread: 0.07, pellets: 1, speed: 1150, life: 1.0, reload: 1.6 },
+  shotgun: { name: '샷건', icon: '💢', mag: 6, cd: 0.55, spread: 0.6, pellets: 7, speed: 820, life: 0.28, reload: 1.5 },
+};
+// 머리: 쿨타임 공격 스킬 (상반신 조준 방향으로 발동)
+export const HEAD_SKILLS = {
+  explode: { name: '폭발', icon: '💣', cd: 7 },
+  laser: { name: '레이저', icon: '⚡', cd: 5 },
+};
+// 다리: 쿨타임 이동기
+export const LEG_SKILLS = {
+  dash: { name: '대시', icon: '💨', cd: 2.0 },
+  spin: { name: '회전 공격', icon: '🌀', cd: 4 },
+  roll: { name: '구르기', icon: '🤸', cd: 1.2 },
+};
+// 필드 아이템 (머리만 볼 수 있음)
+export const ITEMS = [
+  { role: 'head', id: 'explode' }, { role: 'head', id: 'laser' },
+  { role: 'hand', id: 'rifle' }, { role: 'hand', id: 'shotgun' },
+  { role: 'legs', id: 'dash' }, { role: 'legs', id: 'spin' }, { role: 'legs', id: 'roll' },
+];
+export function itemInfo(i) {
+  const it = ITEMS[i];
+  const def = it.role === 'head' ? HEAD_SKILLS[it.id] : it.role === 'hand' ? WEAPONS[it.id] : LEG_SKILLS[it.id];
+  return { ...it, ...def };
+}
+const ITEM_KIND_OFFSET = 1; // pickups 배열의 kind: 0 = 회복, 1.. = 아이템
+const MAX_FIELD_ITEMS = 4;
 
 function circleHitsSolid(map, x, y, r, solidFn) {
   const x0 = Math.floor((x - r) / TILE), x1 = Math.floor((x + r) / TILE);
@@ -86,11 +116,23 @@ const solidBody = (t) => t === T_WALL || t === T_CRATE;
 const solidBullet = (t) => t === T_WALL;
 
 function moveCircle(map, e, dx, dy, r) {
-  if (dx && !circleHitsSolid(map, e.x + dx, e.y, r, solidBody)) e.x += dx;
-  if (dy && !circleHitsSolid(map, e.x, e.y + dy, r, solidBody)) e.y += dy;
+  // 큰 이동은 나눠서 (벽 관통 방지)
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 14));
+  for (let i = 0; i < n; i++) {
+    if (dx && !circleHitsSolid(map, e.x + dx / n, e.y, r, solidBody)) e.x += dx / n;
+    if (dy && !circleHitsSolid(map, e.x, e.y + dy / n, r, solidBody)) e.y += dy / n;
+  }
 }
 
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+// 점과 선분 사이 거리
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const l2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
+  return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
+}
 
 export class Sim {
   constructor() {
@@ -101,8 +143,11 @@ export class Sim {
   reset() {
     const s = this.map.start;
     this.player = {
-      x: s.x, y: s.y, hp: 100, head: 0, aim: 0, ammo: MAG, reloadT: 0, fireCD: 0,
-      dashT: 0, dashCD: 0, dashDir: null, vault: null, inv: 0, moving: 0,
+      x: s.x, y: s.y, hp: 100, head: 0, aim: 0, reloadT: 0, fireCD: 0,
+      moveT: 0, moveDir: null, moveKind: null, spinT: 0, vault: null, inv: 0, moving: 0,
+      weapon: 'pistol', ammo: WEAPONS.pistol.mag,
+      headSkill: 'explode', headCD: 0,
+      legSkill: 'dash', legCD: 0,
     };
     this.monsters = [];
     this.bullets = [];
@@ -111,6 +156,7 @@ export class Sim {
     this.waveT = 3; // 다음 웨이브까지 대기 시간
     this.spawnQueue = [];
     this.spawnT = 0;
+    this.itemT = 4; // 첫 아이템 등장까지
     this.score = 0;
     this.kills = 0;
     this.over = false;
@@ -120,16 +166,15 @@ export class Sim {
     this.nextId = 1;
     this.flow = null;
     this.flowT = 0;
-    this.seen = { dash: 0, vault: 0, reload: 0 };
-    this.seenInit = false;
+    this.seen = null;
   }
 
-  emit(type, x, y, a = 0) {
-    this.fx.push([++this.fxId, type, Math.round(x), Math.round(y), Math.round(a * 100)]);
+  emit(type, x, y, a = 0, extra = 0) {
+    this.fx.push([++this.fxId, type, Math.round(x), Math.round(y), Math.round(a * 100), Math.round(extra)]);
     if (this.fx.length > 40) this.fx.shift();
   }
 
-  // inputs: { head:{a}, hand:{a,f,r}, legs:{x,y,d,v} }
+  // inputs: { head:{a,s}, hand:{a,f,r}, legs:{x,y,d,v} }
   step(dt, inputs) {
     if (this.over) return;
     this.t += dt;
@@ -137,27 +182,27 @@ export class Sim {
     const head = inputs.head || {}, hand = inputs.hand || {}, legs = inputs.legs || {};
 
     // 원샷 액션은 시퀀스 번호로 감지 (네트워크로 눌림 이벤트가 유실되지 않게)
-    if (!this.seenInit) {
-      this.seen = { dash: legs.d || 0, vault: legs.v || 0, reload: hand.r || 0 };
-      this.seenInit = true;
-    }
-    const wantDash = (legs.d || 0) !== this.seen.dash;
-    const wantVault = (legs.v || 0) !== this.seen.vault;
-    const wantReload = (hand.r || 0) !== this.seen.reload;
-    this.seen = { dash: legs.d || 0, vault: legs.v || 0, reload: hand.r || 0 };
+    const cur = { legSkill: legs.d || 0, vault: legs.v || 0, reload: hand.r || 0, headSkill: head.s || 0 };
+    if (!this.seen) this.seen = { ...cur };
+    const want = {};
+    for (const k of Object.keys(cur)) want[k] = cur[k] !== this.seen[k];
+    this.seen = cur;
 
     // ── 머리 ──
     if (typeof head.a === 'number') p.head = head.a;
     // ── 손 (조준) ──
     if (typeof hand.a === 'number') p.aim = hand.a;
 
+    p.headCD = Math.max(0, p.headCD - dt);
+    p.legCD = Math.max(0, p.legCD - dt);
+    p.inv = Math.max(0, p.inv - dt);
+    p.spinT = Math.max(0, p.spinT - dt);
+
     // ── 다리 ──
     let mx = legs.x || 0, my = legs.y || 0;
     const ml = Math.hypot(mx, my);
     if (ml > 1) { mx /= ml; my /= ml; }
     p.moving = ml > 0.1 ? 1 : 0;
-    p.dashCD = Math.max(0, p.dashCD - dt);
-    p.inv = Math.max(0, p.inv - dt);
 
     if (p.vault) {
       const v = p.vault;
@@ -167,16 +212,14 @@ export class Sim {
       p.y = v.sy + (v.ty - v.sy) * k;
       if (k >= 1) p.vault = null;
     } else {
-      if (wantVault && ml > 0.1) this.tryVault(mx, my);
+      if (want.vault && ml > 0.1) this.tryVault(mx, my);
       if (!p.vault) {
-        if (wantDash && p.dashCD <= 0 && ml > 0.1) {
-          p.dashT = 0.16; p.dashCD = 1.6; p.dashDir = { x: mx, y: my }; p.inv = 0.25;
-          this.emit('dash', p.x, p.y);
-        }
+        if (want.legSkill && p.legCD <= 0) this.useLegSkill(mx, my, ml);
         let vx, vy;
-        if (p.dashT > 0) {
-          p.dashT -= dt;
-          vx = p.dashDir.x * 620; vy = p.dashDir.y * 620;
+        if (p.moveT > 0) {
+          p.moveT -= dt;
+          const sp = p.moveKind === 'roll' ? 430 : 650;
+          vx = p.moveDir.x * sp; vy = p.moveDir.y * sp;
         } else {
           vx = mx * 210; vy = my * 210;
         }
@@ -184,25 +227,32 @@ export class Sim {
       }
     }
 
+    // ── 머리 스킬 (상반신 = 조준 방향 기준) ──
+    if (want.headSkill && p.headCD <= 0 && !p.vault) this.useHeadSkill();
+
     // ── 손 (사격) ──
+    const W = WEAPONS[p.weapon];
     p.fireCD = Math.max(0, p.fireCD - dt);
     if (p.reloadT > 0) {
       p.reloadT -= dt;
-      if (p.reloadT <= 0) { p.ammo = MAG; this.emit('reloaded', p.x, p.y); }
-    } else if (wantReload && p.ammo < MAG) {
-      p.reloadT = 1.3; this.emit('reload', p.x, p.y);
+      if (p.reloadT <= 0) { p.ammo = W.mag; this.emit('reloaded', p.x, p.y); }
+    } else if (want.reload && p.ammo < W.mag) {
+      p.reloadT = W.reload; this.emit('reload', p.x, p.y);
     }
-    if (hand.f && p.fireCD <= 0 && p.reloadT <= 0 && !p.vault) {
+    if (hand.f && p.fireCD <= 0 && p.reloadT <= 0 && !p.vault && p.moveKind !== 'roll') {
       if (p.ammo > 0) {
         p.ammo--;
-        p.fireCD = 0.13;
-        const a = p.aim + (Math.random() - 0.5) * 0.06;
+        p.fireCD = W.cd;
         const ca = Math.cos(p.aim), sa = Math.sin(p.aim);
         // 스프라이트의 총구 위치 (오른쪽을 바라보는 스프라이트 기준)
         const bx = p.x + ca * 30 - sa * 10, by = p.y + sa * 30 + ca * 10;
-        this.bullets.push({ id: this.nextId++, x: bx, y: by, vx: Math.cos(a) * 950, vy: Math.sin(a) * 950, life: 0.9 });
-        this.emit('shot', bx, by, p.aim);
-        if (p.ammo === 0) { p.reloadT = 1.3; this.emit('reload', p.x, p.y); }
+        for (let i = 0; i < W.pellets; i++) {
+          const a = p.aim + (W.pellets > 1 ? (i / (W.pellets - 1) - 0.5) * W.spread + (Math.random() - 0.5) * 0.08 : (Math.random() - 0.5) * W.spread);
+          const sp = W.speed * (W.pellets > 1 ? 0.85 + Math.random() * 0.3 : 1);
+          this.bullets.push({ id: this.nextId++, x: bx, y: by, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: W.life });
+        }
+        this.emit(p.weapon === 'shotgun' ? 'shotgun' : 'shot', bx, by, p.aim);
+        if (p.ammo === 0) { p.reloadT = W.reload; this.emit('reload', p.x, p.y); }
       } else {
         p.fireCD = 0.3;
         this.emit('empty', p.x, p.y);
@@ -210,9 +260,10 @@ export class Sim {
     }
 
     this.updateBullets(dt);
+    this.collectDead();
     this.updateFlow(dt);
     this.updateMonsters(dt);
-    this.updatePickups();
+    this.updatePickups(dt);
     this.updateWaves(dt);
 
     if (p.hp <= 0) {
@@ -220,6 +271,78 @@ export class Sim {
       this.over = true;
       this.emit('dead', p.x, p.y);
     }
+  }
+
+  damageMonster(m, dmg, kx = 0, ky = 0) {
+    m.hp -= dmg;
+    m.flash = 0.1;
+    const kb = m.type === 2 ? 0.35 : 1;
+    if (kx || ky) moveCircle(this.map, m, kx * kb, ky * kb, MONSTER_TYPES[m.type].r);
+  }
+
+  useLegSkill(mx, my, ml) {
+    const p = this.player;
+    const kind = p.legSkill;
+    if (kind === 'spin') {
+      // 넉백 회전 공격: 주변 적을 밀쳐내고 피해
+      p.legCD = LEG_SKILLS.spin.cd;
+      p.spinT = 0.4;
+      p.inv = Math.max(p.inv, 0.3);
+      for (const m of this.monsters) {
+        const dx = m.x - p.x, dy = m.y - p.y, d = Math.hypot(dx, dy) || 1;
+        if (d < 105 + MONSTER_TYPES[m.type].r) this.damageMonster(m, 2, (dx / d) * 110, (dy / d) * 110);
+      }
+      this.emit('spin', p.x, p.y);
+      return;
+    }
+    if (ml < 0.1) return; // 대시/구르기는 이동 방향이 필요
+    p.moveDir = { x: mx, y: my };
+    p.moveKind = kind;
+    if (kind === 'roll') {
+      p.legCD = LEG_SKILLS.roll.cd;
+      p.moveT = 0.35;
+      p.inv = Math.max(p.inv, 0.4);
+      this.emit('roll', p.x, p.y, Math.atan2(my, mx));
+    } else {
+      p.legCD = LEG_SKILLS.dash.cd;
+      p.moveT = 0.17;
+      p.inv = Math.max(p.inv, 0.22);
+      this.emit('dash', p.x, p.y, Math.atan2(my, mx));
+    }
+  }
+
+  useHeadSkill() {
+    const p = this.player;
+    const ca = Math.cos(p.aim), sa = Math.sin(p.aim);
+    if (p.headSkill === 'laser') {
+      p.headCD = HEAD_SKILLS.laser.cd;
+      let len = 0;
+      while (len < 900 && !solidBullet(tileAtPx(this.map, p.x + ca * len, p.y + sa * len))) len += 6;
+      const x2 = p.x + ca * len, y2 = p.y + sa * len;
+      for (const m of this.monsters) {
+        if (distToSegment(m.x, m.y, p.x, p.y, x2, y2) < MONSTER_TYPES[m.type].r + 14) this.damageMonster(m, 6, ca * 30, sa * 30);
+      }
+      this.emit('laser', p.x, p.y, p.aim, len);
+      return;
+    }
+    // 폭발: 조준 방향으로 날아가 첫 적/벽 또는 최대 사거리에서 터짐
+    p.headCD = HEAD_SKILLS.explode.cd;
+    const R = 125;
+    let d = 40;
+    outer: for (; d < 320; d += 8) {
+      const x = p.x + ca * d, y = p.y + sa * d;
+      if (solidBullet(tileAtPx(this.map, x, y))) { d -= 16; break; }
+      for (const m of this.monsters) if ((m.x - x) ** 2 + (m.y - y) ** 2 < (MONSTER_TYPES[m.type].r + 6) ** 2) break outer;
+    }
+    const ex = p.x + ca * d, ey = p.y + sa * d;
+    for (const m of this.monsters) {
+      const dx = m.x - ex, dy = m.y - ey, dist = Math.hypot(dx, dy) || 1;
+      if (dist < R + MONSTER_TYPES[m.type].r) {
+        const k = 1 - Math.min(1, dist / R);
+        this.damageMonster(m, Math.round(3 + 6 * k), (dx / dist) * (40 + 80 * k), (dy / dist) * (40 + 80 * k));
+      }
+    }
+    this.emit('explode', ex, ey, 0, R);
   }
 
   tryVault(mx, my) {
@@ -236,6 +359,7 @@ export class Sim {
         const dur = 0.25 + d / 700;
         p.vault = { sx: p.x, sy: p.y, tx, ty, t: 0, dur };
         p.inv = dur + 0.1;
+        p.moveT = 0;
         this.emit('vault', p.x, p.y);
         return;
       }
@@ -258,13 +382,11 @@ export class Sim {
           break;
         }
         for (const m of this.monsters) {
+          if (m.hp <= 0) continue;
           const r = MONSTER_TYPES[m.type].r + 4;
           if ((m.x - b.x) ** 2 + (m.y - b.y) ** 2 < r * r) {
-            m.hp -= 1;
-            m.flash = 0.1;
             const bl = Math.hypot(b.vx, b.vy);
-            const kb = m.type === 2 ? 4 : 12;
-            moveCircle(this.map, m, (b.vx / bl) * kb, (b.vy / bl) * kb, MONSTER_TYPES[m.type].r);
+            this.damageMonster(m, 1, (b.vx / bl) * 12, (b.vy / bl) * 12);
             this.emit('hit', b.x, b.y);
             alive = false;
             break;
@@ -274,7 +396,9 @@ export class Sim {
       if (alive) out.push(b);
     }
     this.bullets = out;
+  }
 
+  collectDead() {
     const alive = [];
     for (const m of this.monsters) {
       if (m.hp <= 0) {
@@ -282,11 +406,40 @@ export class Sim {
         this.score += T.score;
         this.kills++;
         this.emit('kill', m.x, m.y, m.type);
-        const dropChance = m.type === 2 ? 0.6 : 0.07;
-        if (Math.random() < dropChance) this.pickups.push({ id: this.nextId++, x: m.x, y: m.y, kind: 0 });
+        const r = Math.random();
+        const healChance = m.type === 2 ? 0.5 : 0.06;
+        if (r < healChance) this.pickups.push({ id: this.nextId++, x: m.x, y: m.y, kind: 0, life: 30 });
+        else if (r < healChance + (m.type === 2 ? 0.4 : 0.04)) this.spawnItem(m.x, m.y);
       } else alive.push(m);
     }
     this.monsters = alive;
+  }
+
+  spawnItem(x, y) {
+    const p = this.player;
+    if (x == null) {
+      // 플레이어와 적당히 떨어진 빈 바닥에 생성
+      for (let tries = 0; tries < 40; tries++) {
+        const tx = 1 + Math.floor(Math.random() * (this.map.w - 2));
+        const ty = 1 + Math.floor(Math.random() * (this.map.h - 2));
+        if (tileAt(this.map, tx, ty) !== T_FLOOR) continue;
+        const cx = (tx + 0.5) * TILE, cy = (ty + 0.5) * TILE;
+        const d = Math.hypot(cx - p.x, cy - p.y);
+        if (d < TILE * 4 || d > TILE * 14) continue;
+        x = cx; y = cy;
+        break;
+      }
+      if (x == null) return;
+    }
+    // 이미 갖고 있는 장비는 덜 나오게
+    let idx;
+    for (let i = 0; i < 4; i++) {
+      idx = Math.floor(Math.random() * ITEMS.length);
+      const it = ITEMS[idx];
+      const owned = (it.role === 'head' && p.headSkill === it.id) || (it.role === 'hand' && p.weapon === it.id) || (it.role === 'legs' && p.legSkill === it.id);
+      if (!owned) break;
+    }
+    this.pickups.push({ id: this.nextId++, x, y, kind: idx + ITEM_KIND_OFFSET, life: 45 });
   }
 
   // 플레이어 위치로부터의 BFS 거리장 (몬스터 길찾기용)
@@ -368,15 +521,30 @@ export class Sim {
     }
   }
 
-  updatePickups() {
+  updatePickups(dt) {
     const p = this.player;
+    // 주기적으로 필드에 아이템 생성
+    this.itemT -= dt;
+    if (this.itemT <= 0) {
+      this.itemT = 10 + Math.random() * 6;
+      if (this.pickups.filter((k) => k.kind >= ITEM_KIND_OFFSET).length < MAX_FIELD_ITEMS) this.spawnItem();
+    }
     this.pickups = this.pickups.filter((k) => {
-      if ((k.x - p.x) ** 2 + (k.y - p.y) ** 2 < 34 * 34 && p.hp < 100) {
+      k.life -= dt;
+      if (k.life <= 0) return false;
+      if ((k.x - p.x) ** 2 + (k.y - p.y) ** 2 > 34 * 34 || p.vault) return true;
+      if (k.kind === 0) {
+        if (p.hp >= 100) return true;
         p.hp = Math.min(100, p.hp + 25);
         this.emit('heal', k.x, k.y);
         return false;
       }
-      return true;
+      const it = ITEMS[k.kind - ITEM_KIND_OFFSET];
+      if (it.role === 'head') { p.headSkill = it.id; p.headCD = 0; }
+      else if (it.role === 'legs') { p.legSkill = it.id; p.legCD = 0; }
+      else { p.weapon = it.id; p.ammo = WEAPONS[it.id].mag; p.reloadT = 0; }
+      this.emit('item', k.x, k.y, 0, k.kind - ITEM_KIND_OFFSET);
+      return false;
     });
   }
 
@@ -388,14 +556,14 @@ export class Sim {
         const type = this.spawnQueue.shift();
         const p = this.player;
         const options = this.map.spawns.filter((s) => Math.hypot(s.x - p.x, s.y - p.y) > TILE * 5);
-        const sp = (options.length ? options : this.map.spawns)[Math.floor(Math.random() * (options.length || this.map.spawns.length))];
+        const list = options.length ? options : this.map.spawns;
+        const sp = list[Math.floor(Math.random() * list.length)];
         const T = MONSTER_TYPES[type];
+        const hp = T.hp + Math.floor(this.wave / 4) * (type === 2 ? 4 : 1);
         this.monsters.push({
           id: this.nextId++, type, x: sp.x + (Math.random() - 0.5) * 10, y: sp.y + (Math.random() - 0.5) * 10,
-          hp: T.hp + Math.floor(this.wave / 4) * (type === 2 ? 4 : 1), maxHp: 0, ang: 0, atkCD: 0, flash: 0,
+          hp, maxHp: hp, ang: 0, atkCD: 0, flash: 0,
         });
-        const m = this.monsters[this.monsters.length - 1];
-        m.maxHp = m.hp;
       }
       return;
     }
@@ -425,10 +593,11 @@ export class Sim {
       p: [r(p.x), r(p.y), Math.max(0, r(p.hp)), r(p.head * 100), r(p.aim * 100), p.ammo,
         p.reloadT > 0 ? r(p.reloadT * 100) : 0,
         p.vault ? r(Math.min(1, p.vault.t / p.vault.dur) * 100) : 0,
-        p.dashT > 0 ? 1 : 0, p.inv > 0 ? 1 : 0, p.moving],
+        p.moveT > 0 ? (p.moveKind === 'roll' ? 2 : 1) : 0, p.inv > 0 ? 1 : 0, p.moving,
+        p.weapon, p.headSkill, r(p.headCD * 10), p.legSkill, r(p.legCD * 10), p.spinT > 0 ? r(p.spinT * 100) : 0],
       m: this.monsters.map((m) => [m.id, m.type, r(m.x), r(m.y), r(m.ang * 100), r((m.hp / m.maxHp) * 100), m.flash > 0 ? 1 : 0]),
       b: this.bullets.map((b) => [b.id, r(b.x), r(b.y), r(b.vx), r(b.vy)]),
-      k: this.pickups.map((k) => [k.id, r(k.x), r(k.y)]),
+      k: this.pickups.map((k) => [k.id, r(k.x), r(k.y), k.kind]),
       w: this.wave,
       wt: this.monsters.length || this.spawnQueue.length ? 0 : r(this.waveT * 10),
       ml: this.monsters.length + this.spawnQueue.length,
@@ -448,15 +617,16 @@ export function decodeSnapshot(s) {
     player: {
       x: p[0], y: p[1], hp: p[2], head: p[3] / 100, aim: p[4] / 100, ammo: p[5], reload: p[6] / 100,
       vault: p[7] / 100, dash: p[8], inv: p[9], moving: p[10],
+      weapon: p[11] || 'pistol', headSkill: p[12] || 'explode', headCD: (p[13] || 0) / 10,
+      legSkill: p[14] || 'dash', legCD: (p[15] || 0) / 10, spin: (p[16] || 0) / 100,
     },
     monsters: (s.m || []).map((m) => ({ id: m[0], type: m[1], x: m[2], y: m[3], ang: m[4] / 100, hp: m[5] / 100, flash: m[6] })),
     bullets: (s.b || []).map((b) => ({ id: b[0], x: b[1], y: b[2], vx: b[3], vy: b[4] })),
-    pickups: (s.k || []).map((k) => ({ id: k[0], x: k[1], y: k[2] })),
+    pickups: (s.k || []).map((k) => ({ id: k[0], x: k[1], y: k[2], kind: k[3] || 0 })),
     wave: s.w, waveT: (s.wt || 0) / 10, left: s.ml || 0, score: s.s, kills: s.kc || 0, over: !!s.o,
     fx: s.fx || [],
   };
 }
 
-export const MAG_SIZE = MAG;
 export const PLAYER_RADIUS = PLAYER_R;
-export { MONSTER_TYPES };
+export { MONSTER_TYPES, ITEM_KIND_OFFSET };

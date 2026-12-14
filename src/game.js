@@ -1,5 +1,5 @@
 // 게임 세션: 호스트는 시뮬레이션을 돌리고 상태를 전송, 나머지는 입력만 전송하고 상태를 보간해서 그림
-import { Sim, decodeSnapshot, parseMap, MAG_SIZE } from './sim.js';
+import { Sim, decodeSnapshot, parseMap, itemInfo } from './sim.js';
 import { Renderer } from './render.js';
 import { LocalInput } from './input.js';
 import { playSfx } from './audio.js';
@@ -12,9 +12,9 @@ const lerp = (a, b, k) => a + (b - a) * k;
 const lerpAngle = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 
 export const ROLE_INFO = {
-  head: { name: '머리', icon: '👁️', color: '#ffd84a', desc: '360° 시야 담당. 바라보는 방향만 밝게 보입니다.', keys: '마우스: 바라보기' },
+  head: { name: '머리', icon: '👁️', color: '#ffd84a', desc: '360° 시야 담당. 바라보는 방향만 밝게 보입니다.', keys: '마우스: 바라보기 · 우클릭/Q: 스킬(손 조준 방향)' },
   hand: { name: '손', icon: '✋', color: '#ff6a5a', desc: '총기 담당. 조준하고 쏩니다.', keys: '마우스: 조준 · 클릭: 발사 · R: 재장전' },
-  legs: { name: '다리', icon: '🦵', color: '#5ad1ff', desc: '이동 담당. 달리고 피하고 장애물을 넘습니다.', keys: 'WASD: 이동 · Shift: 대시 · Space: 상자 넘기' },
+  legs: { name: '다리', icon: '🦵', color: '#5ad1ff', desc: '이동 담당. 달리고 피하고 장애물을 넘습니다.', keys: 'WASD: 이동 · Shift: 이동기 · Space: 상자 넘기' },
 };
 
 export class GameSession {
@@ -164,6 +164,10 @@ export class GameSession {
         r.onFx(f);
         if (f[1] !== 'spark' || Math.random() < 0.5) playSfx(f[1], f[4]);
         if (f[1] === 'wave') this.hud.banner(`WAVE ${Math.round(f[4] / 100)}`);
+        if (f[1] === 'item') {
+          const info = itemInfo(f[5]);
+          this.hud.banner(`${ROLE_INFO[info.role].icon} ${ROLE_INFO[info.role].name}: ${info.icon} ${info.name}`, ROLE_INFO[info.role].color);
+        }
       }
     }
 
@@ -180,9 +184,10 @@ export class GameSession {
       headAngle: mine.head ? mine.head.a : undefined,
       aimAngle: mine.hand ? mine.hand.a : undefined,
       moveAngle: this.moveAngle,
+      showItems: roles.has('head'),
     });
 
-    this.hud.update(view, MAG_SIZE, roles, this.input.mouse);
+    this.hud.update(view, roles);
     if (view.over !== this.over) {
       this.over = view.over;
       this.hud.gameOver(view.over ? view : null);

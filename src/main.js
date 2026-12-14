@@ -2,6 +2,7 @@ import { Net, ROLES, getMyId } from './net.js';
 import { GameSession, ROLE_INFO } from './game.js';
 import { loadAssets } from './render.js';
 import { unlockAudio } from './audio.js';
+import { WEAPONS, HEAD_SKILLS, LEG_SKILLS } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -149,14 +150,15 @@ async function leaveToHome(msg) {
 const hud = {
   last: 0,
   waiting(v) { $('waiting').classList.toggle('hidden', !v); },
-  banner(text) {
+  banner(text, color) {
     const b = $('banner');
     b.textContent = text;
+    b.style.color = color || '';
     b.classList.add('show');
     clearTimeout(this.bt);
     this.bt = setTimeout(() => b.classList.remove('show'), 1600);
   },
-  update(v, mag) {
+  update(v, roles) {
     const now = performance.now();
     if (now - this.last < 80) return;
     this.last = now;
@@ -165,7 +167,21 @@ const hud = {
     $('hpText').textContent = `HP ${Math.max(0, Math.round(p.hp))}`;
     $('waveText').textContent = v.waveT > 0 && v.left === 0 ? (v.wave ? `다음 웨이브까지 ${Math.ceil(v.waveT)}초` : `준비… ${Math.ceil(v.waveT)}`) : `WAVE ${v.wave} · 남은 적 ${v.left}`;
     $('scoreText').textContent = `${v.score}점 · ${v.kills}킬`;
-    $('ammoText').textContent = p.reload > 0 ? '재장전 중…' : `${p.ammo} / ${mag}`;
+    const W = WEAPONS[p.weapon] || WEAPONS.pistol;
+    const mag = W.mag;
+    $('ammoText').textContent = p.reload > 0 ? `${W.name} · 재장전 중…` : `${W.name} ${p.ammo} / ${mag}`;
+    const HS = HEAD_SKILLS[p.headSkill] || HEAD_SKILLS.explode;
+    const LS = LEG_SKILLS[p.legSkill] || LEG_SKILLS.dash;
+    const slot = (role, icon, name, cd, max, key) => {
+      const ready = cd <= 0;
+      const pct = ready ? 0 : Math.min(100, (cd / max) * 100);
+      return `<div class="skill ${ready ? 'ready' : ''} ${roles.has(role) ? 'mine' : ''}" style="--rc:${ROLE_INFO[role].color}">
+        <div class="cdmask" style="height:${pct}%"></div><div class="sicon">${icon}</div>
+        <div class="sname">${name}</div><div class="skey">${ready ? key : cd.toFixed(1) + 's'}</div></div>`;
+    };
+    $('skillBar').innerHTML = slot('head', HS.icon, HS.name, p.headCD, HS.cd, '우클릭/Q')
+      + slot('hand', W.icon, W.name, 0, 1, 'R 재장전')
+      + slot('legs', LS.icon, LS.name, p.legCD, LS.cd, 'Shift');
     const bar = $('ammoBar');
     if (bar.childElementCount !== mag) bar.innerHTML = '<i></i>'.repeat(mag);
     [...bar.children].forEach((el, i) => el.classList.toggle('used', i >= p.ammo));

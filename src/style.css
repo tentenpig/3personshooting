@@ -70,3 +70,12 @@ code { background: #0e121a; padding: 4px 8px; border-radius: 6px; }
 #toast.show { opacity: 1; }
 .credit { position: fixed; right: 8px; bottom: 4px; font-size: 10px; color: #ffffff40; pointer-events: none; }
 @media (max-width: 720px) { .cols, .cards { grid-template-columns: 1fr; } }
+
+.hud-bc { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 10px; }
+.skill { position: relative; width: 84px; height: 76px; background: #000b; border: 2px solid #ffffff22; border-radius: 10px; text-align: center; overflow: hidden; }
+.skill.mine { border-color: var(--rc); }
+.skill.ready.mine { box-shadow: 0 0 12px var(--rc); }
+.skill .cdmask { position: absolute; left: 0; right: 0; bottom: 0; background: #000a; }
+.skill .sicon { font-size: 24px; margin-top: 6px; position: relative; }
+.skill .sname { font-size: 12px; color: var(--rc); position: relative; }
+.skill .skey { font-size: 10px; color: #b6bfcf; font-weight: 400; position: relative; }
