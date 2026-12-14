@@ -5,6 +5,11 @@ import {
   orderByChild, equalTo, runTransaction, serverTimestamp, get, connectDatabaseEmulator,
 } from 'firebase/database';
 
+// 프로젝트별 Realtime Database 주소 (지역이 미국이 아니면 주소가 다름)
+const KNOWN_DB_URLS = {
+  personshooting: 'https://personshooting-default-rtdb.asia-southeast1.firebasedatabase.app',
+};
+
 export const ROLES = ['head', 'hand', 'legs'];
 
 function makeId() {
@@ -50,7 +55,7 @@ export class Net {
     const cfg = await loadConfig();
     if (!cfg) return null;
     if (import.meta.env.VITE_FIREBASE_DATABASE_URL) cfg.databaseURL = import.meta.env.VITE_FIREBASE_DATABASE_URL;
-    if (!cfg.databaseURL) cfg.databaseURL = `https://${cfg.projectId}-default-rtdb.firebaseio.com`;
+    if (!cfg.databaseURL) cfg.databaseURL = KNOWN_DB_URLS[cfg.projectId] || `https://${cfg.projectId}-default-rtdb.firebaseio.com`;
     const app = initializeApp(cfg);
     return new Net(getDatabase(app));
   }
