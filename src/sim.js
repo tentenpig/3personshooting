@@ -80,9 +80,12 @@ export const HEAD_SKILLS = {
 };
 // 다리: 쿨타임 이동기
 export const LEG_SKILLS = {
-  dash: { name: '대시', icon: '💨', cd: 2.0 },
-  spin: { name: '회전 공격', icon: '🌀', cd: 4 },
-  roll: { name: '구르기', icon: '🤸', cd: 1.2 },
+  // 대시: 긴 거리 직선 이동, 무적 아님
+  dash: { name: '대시', icon: '💨', cd: 2.5, dur: 0.25, speed: 1100 },
+  // 회전 공격: 잠시 멈춰 서서 회전, 약한 피해 + 주변 적 넉백
+  spin: { name: '회전 공격', icon: '🌀', cd: 4, dur: 0.45, radius: 110, dmg: 1, knock: 140 },
+  // 구르기: 짧은 거리 이동, 구르는 동안 무적
+  roll: { name: '구르기', icon: '🤸', cd: 1.2, dur: 0.32, speed: 380 },
 };
 // 필드 아이템 (머리만 볼 수 있음)
 export const ITEMS = [
@@ -215,11 +218,14 @@ export class Sim {
       if (want.vault && ml > 0.1) this.tryVault(mx, my);
       if (!p.vault) {
         if (want.legSkill && p.legCD <= 0) this.useLegSkill(mx, my, ml);
-        let vx, vy;
+        let vx = 0, vy = 0;
         if (p.moveT > 0) {
-          p.moveT -= dt;
-          const sp = p.moveKind === 'roll' ? 430 : 650;
+          const sp = LEG_SKILLS[p.moveKind].speed;
           vx = p.moveDir.x * sp; vy = p.moveDir.y * sp;
+          p.moveT -= dt;
+          if (p.moveT <= 0) { p.moveT = 0; p.moveKind = null; } // 이동기 종료 시 상태 초기화
+        } else if (p.spinT > 0) {
+          // 회전 공격 중에는 제자리에 멈춤
         } else {
           vx = mx * 210; vy = my * 210;
         }
@@ -239,7 +245,7 @@ export class Sim {
     } else if (want.reload && p.ammo < W.mag) {
       p.reloadT = W.reload; this.emit('reload', p.x, p.y);
     }
-    if (hand.f && p.fireCD <= 0 && p.reloadT <= 0 && !p.vault && p.moveKind !== 'roll') {
+    if (hand.f && p.fireCD <= 0 && p.reloadT <= 0 && !p.vault) {
       if (p.ammo > 0) {
         p.ammo--;
         p.fireCD = W.cd;
@@ -283,32 +289,29 @@ export class Sim {
   useLegSkill(mx, my, ml) {
     const p = this.player;
     const kind = p.legSkill;
+    const S = LEG_SKILLS[kind];
     if (kind === 'spin') {
-      // 넉백 회전 공격: 주변 적을 밀쳐내고 피해
-      p.legCD = LEG_SKILLS.spin.cd;
-      p.spinT = 0.4;
-      p.inv = Math.max(p.inv, 0.3);
+      // 잠시 멈춰 서서 회전: 약한 피해 + 주변 적 밀어내기 (무적 아님)
+      p.legCD = S.cd;
+      p.spinT = S.dur;
+      p.moveT = 0; p.moveKind = null;
       for (const m of this.monsters) {
         const dx = m.x - p.x, dy = m.y - p.y, d = Math.hypot(dx, dy) || 1;
-        if (d < 105 + MONSTER_TYPES[m.type].r) this.damageMonster(m, 2, (dx / d) * 110, (dy / d) * 110);
+        if (d < S.radius + MONSTER_TYPES[m.type].r) {
+          this.damageMonster(m, S.dmg, (dx / d) * S.knock, (dy / d) * S.knock);
+          m.atkCD = Math.max(m.atkCD || 0, 0.6); // 밀려난 적은 잠깐 공격 못 함
+        }
       }
       this.emit('spin', p.x, p.y);
       return;
     }
     if (ml < 0.1) return; // 대시/구르기는 이동 방향이 필요
+    p.legCD = S.cd;
     p.moveDir = { x: mx, y: my };
     p.moveKind = kind;
-    if (kind === 'roll') {
-      p.legCD = LEG_SKILLS.roll.cd;
-      p.moveT = 0.35;
-      p.inv = Math.max(p.inv, 0.4);
-      this.emit('roll', p.x, p.y, Math.atan2(my, mx));
-    } else {
-      p.legCD = LEG_SKILLS.dash.cd;
-      p.moveT = 0.17;
-      p.inv = Math.max(p.inv, 0.22);
-      this.emit('dash', p.x, p.y, Math.atan2(my, mx));
-    }
+    p.moveT = S.dur;
+    if (kind === 'roll') p.inv = Math.max(p.inv, S.dur); // 구르는 동안만 무적
+    this.emit(kind, p.x, p.y, Math.atan2(my, mx));
   }
 
   useHeadSkill() {
@@ -359,7 +362,7 @@ export class Sim {
         const dur = 0.25 + d / 700;
         p.vault = { sx: p.x, sy: p.y, tx, ty, t: 0, dur };
         p.inv = dur + 0.1;
-        p.moveT = 0;
+        p.moveT = 0; p.moveKind = null;
         this.emit('vault', p.x, p.y);
         return;
       }
@@ -594,7 +597,7 @@ export class Sim {
         p.reloadT > 0 ? r(p.reloadT * 100) : 0,
         p.vault ? r(Math.min(1, p.vault.t / p.vault.dur) * 100) : 0,
         p.moveT > 0 ? (p.moveKind === 'roll' ? 2 : 1) : 0, p.inv > 0 ? 1 : 0, p.moving,
-        p.weapon, p.headSkill, r(p.headCD * 10), p.legSkill, r(p.legCD * 10), p.spinT > 0 ? r(p.spinT * 100) : 0],
+        p.weapon, p.headSkill, r(p.headCD * 10), p.legSkill, r(p.legCD * 10), p.spinT > 0 ? r((p.spinT / LEG_SKILLS.spin.dur) * 100) : 0],
       m: this.monsters.map((m) => [m.id, m.type, r(m.x), r(m.y), r(m.ang * 100), r((m.hp / m.maxHp) * 100), m.flash > 0 ? 1 : 0]),
       b: this.bullets.map((b) => [b.id, r(b.x), r(b.y), r(b.vx), r(b.vy)]),
       k: this.pickups.map((k) => [k.id, r(k.x), r(k.y), k.kind]),

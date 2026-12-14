@@ -463,7 +463,7 @@ export class Renderer {
     g.translate(p.x, p.y);
     let bodyA = aimA;
     if (p.dash === 2) bodyA += opts.time * 25; // 구르기
-    if (p.spin > 0) bodyA += (1 - p.spin / 0.4) * Math.PI * 2; // 회전 공격
+    if (p.spin > 0) bodyA += (1 - p.spin) * Math.PI * 4; // 회전 공격 (두 바퀴)
     g.rotate(bodyA);
     g.scale(sc, sc);
     if (p.inv && !p.dash && !p.vault && Math.floor(opts.time * 20) % 2) g.globalAlpha = 0.5;
