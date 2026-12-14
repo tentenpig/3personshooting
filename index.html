@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ONE BODY — 셋이서 한 몸 슈터</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <!-- 메인 -->
+  <section id="home" class="screen">
+    <div class="panel wide">
+      <h1>ONE BODY <small>셋이서 한 몸</small></h1>
+      <p class="sub">세 명이 <b class="c-head">머리</b> · <b class="c-hand">손</b> · <b class="c-legs">다리</b>를 나눠 맡아 한 명의 생존자를 조종하는 탑뷰 슈터</p>
+      <div class="row">
+        <label>닉네임 <input id="nick" maxlength="12" placeholder="닉네임" /></label>
+      </div>
+      <div class="cols">
+        <div class="col">
+          <h3>방 만들기</h3>
+          <input id="roomName" maxlength="20" placeholder="방 이름" />
+          <label class="check"><input type="checkbox" id="roomPublic" checked /> 공개 방</label>
+          <button id="btnCreate" class="primary">방 만들기</button>
+          <h3>코드로 입장</h3>
+          <div class="row"><input id="roomCode" placeholder="방 코드" /><button id="btnJoinCode">입장</button></div>
+          <h3>혼자 해보기</h3>
+          <button id="btnSolo">연습 모드 (혼자 3역할)</button>
+        </div>
+        <div class="col">
+          <h3>공개된 방 <span id="roomCount" class="muted"></span></h3>
+          <ul id="roomList" class="list"><li class="muted">불러오는 중…</li></ul>
+        </div>
+      </div>
+      <p id="netStatus" class="muted small"></p>
+    </div>
+  </section>
+
+  <!-- 대기실 -->
+  <section id="room" class="screen hidden">
+    <div class="panel wide">
+      <div class="row between">
+        <h2 id="roomTitle">방</h2>
+        <div class="row"><span class="muted small">방 코드</span> <code id="roomIdText"></code> <button id="btnCopy" class="small">복사</button></div>
+      </div>
+      <p class="muted">역할 카드를 클릭해 맡을 부위를 고르세요. 빈 역할은 <b>방장이 대신 조작</b>합니다.</p>
+      <div id="roleCards" class="cards"></div>
+      <h3>참가자 <span id="playerCount" class="muted"></span></h3>
+      <ul id="playerList" class="list"></ul>
+      <div class="row between">
+        <button id="btnLeave">나가기</button>
+        <div class="row">
+          <span id="startHint" class="muted small"></span>
+          <button id="btnStart" class="primary">게임 시작</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 게임 -->
+  <section id="game" class="screen hidden">
+    <canvas id="canvas"></canvas>
+    <div id="hud">
+      <div class="hud-tl">
+        <div class="hpbar"><div id="hpFill"></div><span id="hpText">100</span></div>
+      </div>
+      <div class="hud-tc">
+        <div id="waveText">WAVE 0</div>
+        <div id="scoreText" class="small">0점</div>
+      </div>
+      <div class="hud-tr"><button id="btnQuit" class="small">나가기</button></div>
+      <div class="hud-bl" id="rolePanel"></div>
+      <div class="hud-br">
+        <div id="ammoText">12 / 12</div>
+        <div id="ammoBar"></div>
+      </div>
+      <div id="banner"></div>
+      <div id="waiting" class="hidden">호스트 연결 대기 중…</div>
+    </div>
+    <div id="gameOver" class="overlay hidden">
+      <div class="panel">
+        <h2>GAME OVER</h2>
+        <p id="goStats"></p>
+        <div class="row center" id="goButtons"></div>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast"></div>
+  <footer class="credit">Art: Kenney “Topdown Shooter” (CC0)</footer>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

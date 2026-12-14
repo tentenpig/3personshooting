@@ -1,0 +1,35 @@
+name: Deploy to Firebase
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Deploy hosting + database rules
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+        run: |
+          if [ -z "$SA_JSON" ] || [ -z "$PROJECT_ID" ]; then
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT / FIREBASE_PROJECT_ID 시크릿이 없어 배포를 건너뜁니다. (README 참고)"
+            exit 0
+          fi
+          echo "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx -y firebase-tools@latest deploy --only hosting,database --project "$PROJECT_ID" --non-interactive --force
+          echo "배포 완료: https://$PROJECT_ID.web.app" >> "$GITHUB_STEP_SUMMARY"

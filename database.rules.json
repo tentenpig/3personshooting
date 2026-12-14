@@ -1,0 +1,21 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      ".read": true,
+      ".indexOn": ["status"],
+      "$roomId": {
+        ".write": true,
+        "name": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "hostName": { ".validate": "newData.isString() && newData.val().length <= 24" },
+        "status": { ".validate": "newData.val() === 'lobby' || newData.val() === 'playing'" },
+        "players": {
+          "$pid": {
+            "name": { ".validate": "newData.isString() && newData.val().length <= 24" }
+          }
+        }
+      }
+    }
+  }
+}
